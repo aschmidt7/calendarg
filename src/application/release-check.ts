@@ -161,7 +161,7 @@ const checkChangelog = async (
   // in the file (prose, a comparison link, or an "Unreleased" note).
   const escapedVersion = escapeRegExp(version);
   const sectionHeading = new RegExp(
-    `^#{1,6}\\s*(?:\\[${escapedVersion}\\]|${escapedVersion})`,
+    `^#{1,6}\\s*(?:\\[${escapedVersion}\\]|${escapedVersion}\\s*\\()`,
     "m",
   );
   const hasSection = sectionHeading.test(text);
