@@ -151,16 +151,6 @@ export class HolidayResolver {
       ));
       return this.unverified(diagnostics);
     }
-    if (year > Number(today.slice(0, 4))) {
-      diagnostics.push(diagnostic(
-        "UNSUPPORTED_FUTURE_HOLIDAY_YEAR",
-        "warning",
-        "Remote holiday coverage is not requested for a future year.",
-        ["year"],
-      ));
-      return this.unverified(diagnostics);
-    }
-
     const provenance: HolidayProvenance = {
       source: "ArgentinaDatos",
       retrievedOn: today,

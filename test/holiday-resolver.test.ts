@@ -198,20 +198,51 @@ test("returns unverified diagnostics and preserves local data when fallback cann
     assert.equal(store.commits.length, 0);
   });
 
-  await t.test("unsupported future year", async () => {
+  await t.test("future year falls back to remote coverage", async () => {
     const store = new MemoryStore();
-    let calls = 0;
+    const requests: string[] = [];
+    const transport: Transport<string, unknown> = {
+      send: async (request) => {
+        requests.push(request);
+        return [
+          { fecha: "2026-01-01", tipo: "inamovible", nombre: "New Year" },
+        ];
+      },
+    };
     const resolver = new HolidayResolver(
       store,
-      new ArgentinaDatosHolidayGateway({ send: async () => { calls += 1; return response; } }),
+      new ArgentinaDatosHolidayGateway(transport),
+      clock,
+    );
+
+    const result = await resolver.resolve(2026, ARGENTINE_NATIONAL_HOLIDAY_SCOPE);
+
+    assert.equal(result.verification, "verified");
+    assert.deepEqual(requests, ["https://api.argentinadatos.com/v1/feriados/2026"]);
+    assert.equal(store.commits.length, 1);
+    assert.deepEqual(result.coverage?.holidays, [
+      { date: "2026-01-01", label: "New Year", classification: "inamovible" },
+    ]);
+    assert.deepEqual(result.coverage?.provenance, {
+      source: "ArgentinaDatos",
+      retrievedOn: "2025-02-03",
+      validThrough: "2026-12-31",
+    });
+  });
+
+  await t.test("future year with no remote data stays unverified", async () => {
+    const store = new MemoryStore();
+    const resolver = new HolidayResolver(
+      store,
+      new ArgentinaDatosHolidayGateway({ send: async () => [] }),
       clock,
     );
 
     const result = await resolver.resolve(2026, ARGENTINE_NATIONAL_HOLIDAY_SCOPE);
 
     assert.equal(result.verification, "unverified");
-    assert.ok(diagnosticCodes(result.diagnostics).includes("UNSUPPORTED_FUTURE_HOLIDAY_YEAR"));
-    assert.equal(calls, 0);
+    assert.ok(diagnosticCodes(result.diagnostics).includes("MISSING_REMOTE_HOLIDAY_YEAR"));
+    assert.equal(store.commits.length, 0);
   });
 
   await t.test("persistence failure", async () => {
