@@ -259,8 +259,11 @@ const parseArguments = (argv: readonly string[]): ParsedArguments => {
     );
   }
 
+  const outputProvided = values.has("--output");
   let outputPath = values.get("--output") ?? "";
-  if (outputPath === "") {
+  if (!outputProvided) {
+    // Omitted --output: the single-month default filename, or the current
+    // directory for batch runs.
     if (months.length === 1) {
       outputPath = `calendar-${year}-${String(months[0]).padStart(2, "0")}.pdf`;
     } else {
@@ -268,6 +271,8 @@ const parseArguments = (argv: readonly string[]): ParsedArguments => {
     }
   }
   const dataRoot = values.get("--data-root") ?? DEFAULT_DATA_ROOT;
+  // An explicitly provided empty --output is rejected like the baseline;
+  // the defaulting branch above only covers the omitted flag.
   if (outputPath === "" || dataRoot === "") throw new Error("Output and data-root paths must not be empty.");
 
   let maxHolidayAgeDays = DEFAULT_MAX_HOLIDAY_AGE_DAYS;
@@ -373,12 +378,13 @@ export const runCli = async (
     );
     const reports: Array<Record<string, unknown>> = [];
     let anyFailed = false;
+    const singleMonth = parsed.months.length === 1;
     for (const month of parsed.months) {
       const outputPath = await batchOutputPath(
         parsed.outputPath,
         parsed.year,
         month,
-        parsed.months.length === 1,
+        singleMonth,
         dependencies.outputIsDirectory ?? defaultOutputIsDirectory,
       );
       try {
@@ -401,14 +407,25 @@ export const runCli = async (
         );
 
         if (!result.ok) {
+          // Single-month runs keep the baseline failure contract: stderr
+          // message and exit 1, no JSON report (S7).
+          if (singleMonth) return failure(1, "Calendar generation rejected the request.");
           anyFailed = true;
           reports.push({ month, status: "failed", error: "Calendar generation rejected the request.", outputPath: null });
           continue;
         }
 
         await (dependencies.writeOutput ?? defaultWriteOutput)(outputPath, result.artifact.bytes, parsed.force);
+        if (singleMonth) {
+          return {
+            exitCode: 0,
+            stdout: `${report(outputPath, result)}\n`,
+            stderr: "",
+          };
+        }
         reports.push({ month, ...JSON.parse(report(outputPath, result)) });
       } catch (error) {
+        if (singleMonth) return failure(1, message(error));
         anyFailed = true;
         reports.push({ month, status: "failed", error: message(error), outputPath: null });
       }

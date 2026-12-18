@@ -183,8 +183,7 @@ test("uses valid local coverage without invoking the holiday gateway", async () 
   assert.equal(gatewayCalls, 0);
   assert.deepEqual(dataRoots, ["fixtures/data"]);
   assert.deepEqual(writes, [{ path: "out/june.pdf", bytes: new Uint8Array([1, 2, 3, 4]) }]);
-  assert.deepEqual(JSON.parse(result.stdout), [{
-    month: 6,
+  assert.deepEqual(JSON.parse(result.stdout), {
     outputPath: "out/june.pdf",
     holidayVerification: "verified",
     diagnostics: [],
@@ -194,7 +193,7 @@ test("uses valid local coverage without invoking the holiday gateway", async () 
       pageCount: 1,
       byteLength: 4,
     },
-  }]);
+  });
 });
 
 test("keeps an offline holiday fallback successful and explicitly unverified", async () => {
@@ -221,8 +220,8 @@ test("keeps an offline holiday fallback successful and explicitly unverified", a
   assert.equal(result.exitCode, 0);
   assert.deepEqual(outputPaths, ["calendar-2024-06.pdf"]);
   const payload = JSON.parse(result.stdout);
-  assert.equal(payload[0].holidayVerification, "unverified");
-  assert.deepEqual(payload[0].diagnostics.map((diagnostic: { code: string }) => diagnostic.code), [
+  assert.equal(payload.holidayVerification, "unverified");
+  assert.deepEqual(payload.diagnostics.map((diagnostic: { code: string }) => diagnostic.code), [
     "HOLIDAY_TRANSPORT_FAILED",
   ]);
 });
@@ -253,6 +252,13 @@ const writeCoverage = async (root: string, retrievedOn: string): Promise<string>
   }));
   return path;
 };
+
+test("rejects an explicit empty --output value like the baseline", async () => {
+  const result = await runCli(["--year", "2024", "--month", "6", "--output", ""]);
+
+  assert.equal(result.exitCode, 2);
+  assert.match(result.stderr, /must not be empty/i);
+});
 
 test("batch run names files after Spanish months in the output directory", async () => {
   const directory = await mkdtemp(join(tmpdir(), "calendarg-batch-"));
@@ -370,7 +376,7 @@ test("refreshes stale local holiday coverage with the default maximum age", asyn
     );
 
     assert.equal(result.exitCode, 0);
-    assert.equal(JSON.parse(result.stdout)[0].holidayVerification, "verified");
+    assert.equal(JSON.parse(result.stdout).holidayVerification, "verified");
     const stored = JSON.parse(await readFile(coveragePath, "utf8"));
     assert.equal(stored.provenance.retrievedOn, "2024-06-01");
     assert.deepEqual(stored.holidays, [
@@ -408,12 +414,8 @@ test("reports a failing month and keeps the run nonzero when rendering fails", a
   });
 
   assert.equal(result.exitCode, 1);
-  assert.deepEqual(JSON.parse(result.stdout), [{
-    month: 6,
-    status: "failed",
-    error: "renderer unavailable",
-    outputPath: null,
-  }]);
+  assert.match(result.stderr, /renderer unavailable/i);
+  assert.equal(result.stdout, "");
 });
 
 test("refuses to overwrite an existing output path without --force", async () => {
@@ -563,10 +565,7 @@ test("refuses atomically when the output appears after the existence check (no -
     );
 
     assert.equal(result.exitCode, 1);
-    const failure = JSON.parse(result.stdout).find(
-      (entry: { status?: string }) => entry.status === "failed",
-    );
-    assert.match(failure.error, /--force/);
+    assert.match(result.stderr, /--force/);
     assert.deepEqual([...await readFile(outputPath)], [9, 9, 9]);
   } finally {
     await rm(directory, { recursive: true, force: true });
