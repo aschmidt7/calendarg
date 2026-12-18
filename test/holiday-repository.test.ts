@@ -85,6 +85,8 @@ test("atomically commits valid coverage with stable JSON serialization", async (
 
   assert.equal(firstWrite, secondWrite);
   assert.deepEqual(JSON.parse(firstWrite), validCoverage);
+  // Trailing newline: diff-friendly data artifact, consistent with docs files.
+  assert.ok(firstWrite.endsWith("\n"));
 });
 
 test("rejects non-valid coverage before creating its target file", async (t) => {

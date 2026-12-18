@@ -35,6 +35,10 @@ Arguments:
 - `--month 1..12` — required month.
 - `--output PATH` — optional PDF output path.
 - `--data-root PATH` — optional local holiday coverage root.
+- `--max-holiday-age DAYS` — optional; while the requested year is current or
+  future, local holiday coverage older than this many days is refreshed
+  against ArgentinaDatos before generation (default: 30). Historical years
+  keep their stored coverage.
 - `--force` — optional; overwrite an existing output path. Without it, the
   command refuses to replace an existing file and exits with status 1.
 - `--help` / `-h` — print plain-text usage to stdout and exit 0. Takes
@@ -45,7 +49,11 @@ Arguments:
 The command prints JSON containing the output path, holiday verification state,
 diagnostics, SHA-256, and PDF facts. If local coverage is unavailable, it may
 use the public ArgentinaDatos fallback; if that fails, generation succeeds with
-an explicitly unverified holiday state and no unverified labels. Output is
+an explicitly unverified holiday state and no unverified labels. Local coverage
+for a current or future year is refreshed automatically when its `retrievedOn`
+date is older than the configured maximum age (30 days by default), so later
+official holiday decrees are picked up; a failed refresh keeps the stored
+coverage with a warning. Output is
 written atomically: the PDF is written to a temporary file next to the target
 path, then renamed into place, so a failed or interrupted run never leaves a
 partially written output file.

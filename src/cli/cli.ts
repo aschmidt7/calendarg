@@ -16,6 +16,7 @@ import {
 import { JsonHolidayRepository } from "../infrastructure/holiday-repository.ts";
 import {
   ArgentinaDatosHolidayGateway,
+  DEFAULT_MAX_HOLIDAY_AGE_DAYS,
   HolidayResolver,
   type HolidayCoverageStore,
   type HolidayGateway,
@@ -44,6 +45,10 @@ Options:
   --month 1..12     Required month.
   --output PATH     Optional PDF output path (default: calendar-<year>-<month>.pdf).
   --data-root PATH  Optional local holiday coverage root.
+  --max-holiday-age DAYS
+                    Optional; while the requested year is current or future,
+                    refresh local holiday coverage older than this many days
+                    (default: 30). Historical years keep stored coverage.
   --force           Overwrite an existing output path without failing.
   --help, -h        Show this usage text and exit.
   --version, -V     Print the package version and exit.
@@ -70,6 +75,7 @@ interface ParsedArguments {
   readonly outputPath: string;
   readonly dataRoot: string;
   readonly force: boolean;
+  readonly maxHolidayAgeDays: number;
 }
 
 export interface CliRunResult {
@@ -179,7 +185,7 @@ const parseArguments = (argv: readonly string[]): ParsedArguments => {
   const positional = argv.filter((token) => token !== "--force");
 
   const values = new Map<string, string>();
-  const supported = new Set(["--year", "--month", "--output", "--data-root"]);
+  const supported = new Set(["--year", "--month", "--output", "--data-root", "--max-holiday-age"]);
 
   for (let index = 0; index < positional.length; index += 2) {
     const flag = positional[index];
@@ -208,7 +214,17 @@ const parseArguments = (argv: readonly string[]): ParsedArguments => {
   const dataRoot = values.get("--data-root") ?? DEFAULT_DATA_ROOT;
   if (outputPath === "" || dataRoot === "") throw new Error("Output and data-root paths must not be empty.");
 
-  return { year, month, outputPath, dataRoot, force };
+  let maxHolidayAgeDays = DEFAULT_MAX_HOLIDAY_AGE_DAYS;
+  const maxHolidayAgeValue = values.get("--max-holiday-age");
+  if (maxHolidayAgeValue !== undefined) {
+    maxHolidayAgeDays = parsePositiveInteger("--max-holiday-age", maxHolidayAgeValue);
+    // parsePositiveInteger accepts 0 (digit regex); this check owns the
+    // user-facing positivity rule. The resolver re-validates for library
+    // callers, which is a separate contract, not duplicate CLI logic.
+    if (maxHolidayAgeDays < 1) throw new Error("--max-holiday-age must be a positive integer.");
+  }
+
+  return { year, month, outputPath, dataRoot, force, maxHolidayAgeDays };
 };
 
 const report = (
@@ -263,6 +279,7 @@ export const runCli = async (
       repository,
       gateway,
       dependencies.clock ?? systemClock(),
+      { maxHolidayAgeDays: parsed.maxHolidayAgeDays },
     );
     const result = await (dependencies.generate ?? generateMonthlyCalendarPdf)(
       {

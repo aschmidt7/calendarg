@@ -35,7 +35,7 @@ const coverage = (): HolidayCoverage => ({
   coveredThrough: "2025-12-31",
   provenance: {
     source: "test-fixture",
-    retrievedOn: "2025-01-01",
+    retrievedOn: "2025-01-20",
     validThrough: "2025-12-31",
   },
   holidays: [{
