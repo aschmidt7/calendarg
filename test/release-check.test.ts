@@ -96,7 +96,22 @@ test("accepts the release-please heading format '## x.y.z (date)'", async () => 
   assert.equal(changelog?.status, "ok");
 });
 
-test("rejects heading variants the version is not delimited within", async () => {
+test("accepts the repository bracketed heading format after the regex refactor", async () => {
+  const report = await runReleaseCheck({
+    ...baseDependencies(),
+    fileSystem: fakeFileSystem({
+      "package.json": PACKAGE_JSON,
+      "README.md": README,
+      "CHANGELOG.md": "# Changelog\n\n## [0.1.0] - 2026-09-27\n\n### Added\n\n- Things.\n",
+    }),
+  });
+
+  assert.equal(report.ok, true);
+  const changelog = report.checks.find((check) => check.name === "changelog");
+  assert.equal(changelog?.status, "ok");
+});
+
+test("does not treat a distinct version heading as the current release", async () => {
   const report = await runReleaseCheck({
     ...baseDependencies(),
     fileSystem: fakeFileSystem({
