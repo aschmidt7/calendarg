@@ -29,11 +29,39 @@ npm run generate -- \
   --output ./evidence/output/may-2024.pdf
 ```
 
+## Generate a batch of calendars
+
+Month accepts a list or a range, and omitting it generates the whole year;
+with several months `--output` is a directory and each file is named
+automatically after the Spanish month:
+
+```sh
+# January through May (enero-2027.pdf ... mayo-2027.pdf)
+npm run generate -- --year 2027 --month 1-5 --output ./calendars
+
+# February, March and September (febrero-2027.pdf, marzo-2027.pdf, septiembre-2027.pdf)
+npm run generate -- --year 2027 --month 2,3,9 --output ./calendars
+
+# The complete year (all 12 files in the current directory)
+npm run generate -- --year 2027
+```
+
+The command prints one JSON report per month (including `status: "failed"`
+entries with an `error` for months that could not be generated); the exit
+code is 1 when at least one month failed. Existing month files are not
+replaced without `--force`, in directory mode too.
+
 Arguments:
 
 - `--year YYYY` — required Gregorian year.
-- `--month 1..12` — required month.
-- `--output PATH` — optional PDF output path.
+- `--month SPEC` — optional month selection: a single month, a
+  comma-separated list (`2,3,9`), or an inclusive range (`1-5`). Duplicates
+  collapse and months are always generated in ascending order. Omit it to
+  generate the complete year.
+- `--output PATH` — optional output target: an exact PDF path for a
+  single-month run (default: `calendar-<year>-<month>.pdf`), or a directory
+  for batch runs where each file is automatically named
+  `<spanish-month>-<year>.pdf` (e.g. `enero-2027.pdf`).
 - `--data-root PATH` — optional local holiday coverage root.
 - `--max-holiday-age DAYS` — optional; while the requested year is current or
   future, local holiday coverage older than this many days is refreshed
