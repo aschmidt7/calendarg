@@ -55,3 +55,6 @@ output with Spanish auto names, per-month reporting with partial failure.
   --force in directory mode too; partial failures continue and are
   reported per month; --output keeps file-path compatibility for single
   month runs.
+- L3: slice boundary: the feature ships as one PR (~434 lines over two
+  work-unit commits: implementation+tests, docs); all nine specs covered
+  by the same candidate.
