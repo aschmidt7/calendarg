@@ -81,6 +81,51 @@ test("fails when CHANGELOG.md has no section for the current version", async () 
   assert.equal(changelog?.status, "missing");
 });
 
+test("accepts the release-please heading format '## x.y.z (date)'", async () => {
+  const report = await runReleaseCheck({
+    ...baseDependencies(),
+    fileSystem: fakeFileSystem({
+      "package.json": PACKAGE_JSON,
+      "README.md": README,
+      "CHANGELOG.md": "# Changelog\n\n## 0.1.0 (2026-12-18)\n\n### Features\n\n- Things.\n",
+    }),
+  });
+
+  assert.equal(report.ok, true);
+  const changelog = report.checks.find((check) => check.name === "changelog");
+  assert.equal(changelog?.status, "ok");
+});
+
+test("accepts the repository bracketed heading format after the regex refactor", async () => {
+  const report = await runReleaseCheck({
+    ...baseDependencies(),
+    fileSystem: fakeFileSystem({
+      "package.json": PACKAGE_JSON,
+      "README.md": README,
+      "CHANGELOG.md": "# Changelog\n\n## [0.1.0] - 2026-09-27\n\n### Added\n\n- Things.\n",
+    }),
+  });
+
+  assert.equal(report.ok, true);
+  const changelog = report.checks.find((check) => check.name === "changelog");
+  assert.equal(changelog?.status, "ok");
+});
+
+test("does not treat a distinct version heading as the current release", async () => {
+  const report = await runReleaseCheck({
+    ...baseDependencies(),
+    fileSystem: fakeFileSystem({
+      "package.json": PACKAGE_JSON,
+      "README.md": README,
+      "CHANGELOG.md": "# Changelog\n\n## 0.1.0-rc.1 (2026-12-18)\n\n### Features\n\n- Things.\n",
+    }),
+  });
+
+  assert.equal(report.ok, false);
+  const changelog = report.checks.find((check) => check.name === "changelog");
+  assert.equal(changelog?.status, "missing");
+});
+
 test("fails when README.md does not mention the current version", async () => {
   const report = await runReleaseCheck({
     ...baseDependencies(),
