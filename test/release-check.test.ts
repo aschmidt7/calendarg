@@ -81,6 +81,21 @@ test("fails when CHANGELOG.md has no section for the current version", async () 
   assert.equal(changelog?.status, "missing");
 });
 
+test("accepts the release-please heading format '## x.y.z (date)'", async () => {
+  const report = await runReleaseCheck({
+    ...baseDependencies(),
+    fileSystem: fakeFileSystem({
+      "package.json": PACKAGE_JSON,
+      "README.md": README,
+      "CHANGELOG.md": "# Changelog\n\n## 0.1.0 (2026-12-18)\n\n### Features\n\n- Things.\n",
+    }),
+  });
+
+  assert.equal(report.ok, true);
+  const changelog = report.checks.find((check) => check.name === "changelog");
+  assert.equal(changelog?.status, "ok");
+});
+
 test("fails when README.md does not mention the current version", async () => {
   const report = await runReleaseCheck({
     ...baseDependencies(),

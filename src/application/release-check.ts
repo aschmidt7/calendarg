@@ -155,10 +155,15 @@ const checkChangelog = async (
   } catch (error) {
     return { name: "changelog", status: "error", detail: `${path} could not be read: ${errorDetail(error)}` };
   }
-  // Require an actual Markdown heading section for the version (e.g.
-  // "## [0.1.0] - 2026-09-27"), not merely the version string anywhere in
-  // the file (prose, a comparison link, or an "Unreleased" note).
-  const sectionHeading = new RegExp(`^#{1,6}\\s*\\[${escapeRegExp(version)}\\]`, "m");
+  // Require an actual Markdown heading section for the version, in either
+  // the repository format ("## [0.1.0] - 2026-09-27") or the release-please
+  // format ("## 0.1.0 (2026-12-18)"), not merely the version string anywhere
+  // in the file (prose, a comparison link, or an "Unreleased" note).
+  const escapedVersion = escapeRegExp(version);
+  const sectionHeading = new RegExp(
+    `^#{1,6}\\s*(?:\\[${escapedVersion}\\]|${escapedVersion})`,
+    "m",
+  );
   const hasSection = sectionHeading.test(text);
   return hasSection
     ? { name: "changelog", status: "ok", detail: `${path} documents version ${version}.` }
