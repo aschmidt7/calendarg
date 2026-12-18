@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -41,7 +41,7 @@ const localCoverage = {
   coveredThrough: "2024-12-31",
   provenance: {
     source: "fixture",
-    retrievedOn: "2024-01-01",
+    retrievedOn: "2024-05-20",
     validThrough: "2024-12-31",
   },
   holidays: [],
@@ -175,6 +175,90 @@ test("keeps an offline holiday fallback successful and explicitly unverified", a
   assert.deepEqual(payload.diagnostics.map((diagnostic: { code: string }) => diagnostic.code), [
     "HOLIDAY_TRANSPORT_FAILED",
   ]);
+});
+
+test("rejects invalid --max-holiday-age values", async () => {
+  for (const value of ["abc", "0", "-3"]) {
+    const result = await runCli(["--year", "2024", "--month", "6", "--max-holiday-age", value]);
+
+    assert.equal(result.exitCode, 2);
+    assert.match(result.stderr, /--max-holiday-age/);
+  }
+});
+
+const writeCoverage = async (root: string, retrievedOn: string): Promise<string> => {
+  const coverageDirectory = join(root, "holiday-coverage");
+  await mkdir(coverageDirectory, { recursive: true });
+  const path = join(coverageDirectory, "2024.json");
+  await writeFile(path, JSON.stringify({
+    coveredFrom: "2024-01-01",
+    coveredThrough: "2024-12-31",
+    holidays: [
+      { classification: "inamovible", date: "2024-05-01", label: "Workers Day" },
+    ],
+    provenance: { retrievedOn, source: "fixture", validThrough: "2024-12-31" },
+    scope: "argentina-national",
+    status: "valid",
+    year: 2024,
+  }));
+  return path;
+};
+
+const refreshDependencies = (): CliDependencies => ({
+  clock: fixedClock,
+  createHolidayGateway: () => ({
+    fetch: async (year, scope, provenance) => ({
+      year,
+      scope,
+      coveredFrom: "2024-01-01",
+      coveredThrough: "2024-12-31",
+      provenance,
+      holidays: [
+        { date: "2024-07-09", label: "Independence Day", classification: "inamovible", scope },
+      ],
+    }),
+  }),
+  generate: completedGeneration,
+});
+
+test("refreshes stale local holiday coverage with the default maximum age", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "calendarg-refresh-"));
+  try {
+    const coveragePath = await writeCoverage(directory, "2024-01-01");
+
+    const result = await runCli(
+      ["--year", "2024", "--month", "6", "--output", join(directory, "out.pdf"), "--data-root", directory],
+      refreshDependencies(),
+    );
+
+    assert.equal(result.exitCode, 0);
+    assert.equal(JSON.parse(result.stdout).holidayVerification, "verified");
+    const stored = JSON.parse(await readFile(coveragePath, "utf8"));
+    assert.equal(stored.provenance.retrievedOn, "2024-06-01");
+    assert.deepEqual(stored.holidays, [
+      { classification: "inamovible", date: "2024-07-09", label: "Independence Day" },
+    ]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("--max-holiday-age refreshes coverage younger than the default", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "calendarg-refresh-"));
+  try {
+    const coveragePath = await writeCoverage(directory, "2024-05-20");
+
+    const result = await runCli(
+      ["--year", "2024", "--month", "6", "--output", join(directory, "out.pdf"), "--data-root", directory, "--max-holiday-age", "7"],
+      refreshDependencies(),
+    );
+
+    assert.equal(result.exitCode, 0);
+    const stored = JSON.parse(await readFile(coveragePath, "utf8"));
+    assert.equal(stored.provenance.retrievedOn, "2024-06-01");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("returns a nonzero result when rendering fails", async () => {

@@ -26,7 +26,7 @@ const validCoverage = (year = 2025): HolidayCoverage => ({
   coveredThrough: `${year}-12-31`,
   provenance: {
     source: "local-fixture",
-    retrievedOn: "2025-01-01",
+    retrievedOn: "2025-01-20",
     validThrough: `${year}-12-31`,
   },
   holidays: [{
@@ -34,6 +34,11 @@ const validCoverage = (year = 2025): HolidayCoverage => ({
     label: "New Year",
     classification: "inamovible",
   }],
+});
+
+const staleCoverage = (): HolidayCoverage => ({
+  ...validCoverage(),
+  provenance: { ...validCoverage().provenance, retrievedOn: "2025-01-01" },
 });
 
 class MemoryStore implements HolidayCoverageStore {
@@ -262,4 +267,138 @@ test("returns unverified diagnostics and preserves local data when fallback cann
     assert.equal(result.coverage, undefined);
     assert.ok(diagnosticCodes(result.diagnostics).includes("HOLIDAY_PERSISTENCE_FAILED"));
   });
+});
+
+test("refreshes stale current-year local coverage from the remote source", async () => {
+  const store = new MemoryStore();
+  store.values.set(2025, staleCoverage());
+  const requests: string[] = [];
+  const transport: Transport<string, unknown> = {
+    send: async (request) => {
+      requests.push(request);
+      return response;
+    },
+  };
+  const resolver = new HolidayResolver(
+    store,
+    new ArgentinaDatosHolidayGateway(transport),
+    clock,
+  );
+
+  const result = await resolver.resolve(2025, ARGENTINE_NATIONAL_HOLIDAY_SCOPE);
+
+  assert.equal(result.verification, "verified");
+  assert.deepEqual(requests, ["https://api.argentinadatos.com/v1/feriados/2025"]);
+  assert.equal(store.commits.length, 1);
+  assert.deepEqual(result.coverage?.holidays, [
+    { date: "2025-01-01", label: "New Year", classification: "inamovible" },
+    { date: "2025-03-24", label: "Memorial Day", classification: "trasladable" },
+  ]);
+  assert.deepEqual(result.coverage?.provenance, {
+    source: "ArgentinaDatos",
+    retrievedOn: "2025-02-03",
+    validThrough: "2025-12-31",
+  });
+  assert.deepEqual(result.diagnostics, []);
+});
+
+test("keeps fresh local coverage without contacting the remote source", async () => {
+  const store = new MemoryStore();
+  const fresh = validCoverage();
+  store.values.set(2025, fresh);
+  let calls = 0;
+  const resolver = new HolidayResolver(
+    store,
+    new ArgentinaDatosHolidayGateway({ send: async () => { calls += 1; return response; } }),
+    clock,
+  );
+
+  const result = await resolver.resolve(2025, ARGENTINE_NATIONAL_HOLIDAY_SCOPE);
+
+  assert.equal(result.verification, "verified");
+  assert.deepEqual(result.coverage, fresh);
+  assert.equal(calls, 0);
+  assert.deepEqual(result.diagnostics, []);
+});
+
+test("keeps stale local coverage with a warning when the refresh transport fails", async () => {
+  const store = new MemoryStore();
+  store.values.set(2025, staleCoverage());
+  const resolver = new HolidayResolver(
+    store,
+    new ArgentinaDatosHolidayGateway({ send: async () => { throw new Error("timeout"); } }),
+    clock,
+  );
+
+  const result = await resolver.resolve(2025, ARGENTINE_NATIONAL_HOLIDAY_SCOPE);
+
+  assert.equal(result.verification, "verified");
+  assert.deepEqual(result.coverage, staleCoverage());
+  assert.equal(store.commits.length, 0);
+  assert.ok(diagnosticCodes(result.diagnostics).includes("HOLIDAY_REFRESH_FAILED"));
+});
+
+test("keeps stale local coverage with a warning when the remote refresh is empty", async () => {
+  const store = new MemoryStore();
+  store.values.set(2025, staleCoverage());
+  const resolver = new HolidayResolver(
+    store,
+    new ArgentinaDatosHolidayGateway({ send: async () => [] }),
+    clock,
+  );
+
+  const result = await resolver.resolve(2025, ARGENTINE_NATIONAL_HOLIDAY_SCOPE);
+
+  assert.equal(result.verification, "verified");
+  assert.deepEqual(result.coverage, staleCoverage());
+  assert.equal(store.commits.length, 0);
+  assert.ok(diagnosticCodes(result.diagnostics).includes("HOLIDAY_REFRESH_FAILED"));
+});
+
+test("does not refresh stale historical coverage", async () => {
+  const store = new MemoryStore();
+  store.values.set(2024, validCoverage(2024));
+  let calls = 0;
+  const resolver = new HolidayResolver(
+    store,
+    new ArgentinaDatosHolidayGateway({ send: async () => { calls += 1; return response; } }),
+    clock,
+  );
+
+  const result = await resolver.resolve(2024, ARGENTINE_NATIONAL_HOLIDAY_SCOPE);
+
+  assert.equal(result.verification, "verified");
+  assert.equal(calls, 0);
+  assert.equal(store.commits.length, 0);
+  assert.deepEqual(result.diagnostics, []);
+});
+
+test("honors a custom maximum holiday age", async () => {
+  const store = new MemoryStore();
+  store.values.set(2025, validCoverage());
+  let calls = 0;
+  const resolver = new HolidayResolver(
+    store,
+    new ArgentinaDatosHolidayGateway({ send: async () => { calls += 1; return response; } }),
+    clock,
+    { maxHolidayAgeDays: 7 },
+  );
+
+  const result = await resolver.resolve(2025, ARGENTINE_NATIONAL_HOLIDAY_SCOPE);
+
+  assert.equal(result.verification, "verified");
+  assert.equal(calls, 1);
+  assert.equal(store.commits.length, 1);
+});
+
+test("rejects a non-positive maximum holiday age", () => {
+  assert.throws(
+    () => new HolidayResolver(
+      new MemoryStore(),
+      new ArgentinaDatosHolidayGateway({ send: async () => [] }),
+      clock,
+      { maxHolidayAgeDays: 0 },
+    ),
+    RangeError,
+  );
 });

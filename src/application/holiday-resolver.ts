@@ -19,6 +19,14 @@ export type { HolidayResolution };
 
 const ARGENTINA_DATOS_URL = "https://api.argentinadatos.com/v1/feriados";
 
+const DEFAULT_MAX_HOLIDAY_AGE_DAYS = 30;
+const DAY_MS = 86_400_000;
+
+export interface HolidayResolverOptions {
+  /** Maximum age of current/future-year local coverage before a refresh is attempted. */
+  readonly maxHolidayAgeDays?: number;
+}
+
 export interface HolidayCoverageStore {
   load(year: number, scope: HolidayScope): Promise<unknown | undefined>;
   commit(coverage: HolidayCoverage): Promise<void>;
@@ -53,6 +61,18 @@ const dateOnly = (date: Date): DateOnly | undefined => {
 
 const yearEnd = (year: number): DateOnly =>
   `${year.toString().padStart(4, "0")}-12-31`;
+
+/** Shifts a date-only value back by the given number of days. */
+const daysBefore = (date: DateOnly, days: number): DateOnly => {
+  const shifted = new Date(
+    Date.UTC(
+      Number(date.slice(0, 4)),
+      Number(date.slice(5, 7)) - 1,
+      Number(date.slice(8, 10)),
+    ) - days * DAY_MS,
+  );
+  return dateOnly(shifted) ?? date;
+};
 
 const coverageValidationDate = (year: number, today: DateOnly): DateOnly => {
   const requestedYearEnd = yearEnd(year);
@@ -111,15 +131,22 @@ export class HolidayResolver {
   private readonly store: HolidayCoverageStore;
   private readonly gateway: HolidayGateway;
   private readonly clock: Clock;
+  private readonly maxHolidayAgeDays: number;
 
   constructor(
     store: HolidayCoverageStore,
     gateway: HolidayGateway,
     clock: Clock,
+    options: HolidayResolverOptions = {},
   ) {
+    const maxHolidayAgeDays = options.maxHolidayAgeDays ?? DEFAULT_MAX_HOLIDAY_AGE_DAYS;
+    if (!Number.isInteger(maxHolidayAgeDays) || maxHolidayAgeDays < 1) {
+      throw new RangeError("maxHolidayAgeDays must be a positive integer.");
+    }
     this.store = store;
     this.gateway = gateway;
     this.clock = clock;
+    this.maxHolidayAgeDays = maxHolidayAgeDays;
   }
 
   async resolve(year: number, scope: HolidayScope): Promise<HolidayResolution> {
@@ -130,6 +157,10 @@ export class HolidayResolver {
     const validationDate = coverageValidationDate(year, today);
     const local = await this.loadLocal(year, scope, validationDate, diagnostics);
     if (local) {
+      if (this.shouldRefresh(local, today)) {
+        const refreshed = await this.refreshCoverage(year, scope, today, diagnostics);
+        if (refreshed) return { verification: "verified", coverage: refreshed, diagnostics };
+      }
       return { verification: "verified", coverage: local, diagnostics };
     }
 
@@ -200,6 +231,52 @@ export class HolidayResolver {
     }
 
     return { verification: "verified", coverage: validation.value, diagnostics };
+  }
+
+  /** Historical years stay frozen; current/future years refresh once stale. */
+  private shouldRefresh(coverage: HolidayCoverage, today: DateOnly): boolean {
+    if (today > coverage.coveredThrough) return false;
+    return coverage.provenance.retrievedOn < daysBefore(today, this.maxHolidayAgeDays);
+  }
+
+  /** Attempts a remote refresh; on any failure the stored coverage is kept. */
+  private async refreshCoverage(
+    year: number,
+    scope: HolidayScope,
+    today: DateOnly,
+    diagnostics: Diagnostic[],
+  ): Promise<HolidayCoverage | undefined> {
+    const provenance: HolidayProvenance = {
+      source: "ArgentinaDatos",
+      retrievedOn: today,
+      validThrough: yearEnd(year),
+    };
+
+    try {
+      const candidate = await this.gateway.fetch(year, scope, provenance);
+      const validation = validateHolidayCoverage(
+        candidate,
+        coverageValidationDate(year, today),
+      );
+      if (!validation.ok || validation.value.holidays.length === 0) {
+        diagnostics.push(diagnostic(
+          "HOLIDAY_REFRESH_FAILED",
+          "warning",
+          "Holiday coverage refresh did not provide newer coverage; using stored coverage.",
+        ));
+        return undefined;
+      }
+
+      await this.store.commit(validation.value);
+      return validation.value;
+    } catch {
+      diagnostics.push(diagnostic(
+        "HOLIDAY_REFRESH_FAILED",
+        "warning",
+        "Holiday coverage refresh could not be retrieved; using stored coverage.",
+      ));
+      return undefined;
+    }
   }
 
   private currentDate(diagnostics: Diagnostic[]): DateOnly | undefined {
