@@ -1,6 +1,6 @@
 # Calendarg
 
-**Version:** <!-- x-release-please-start-version -->`1.0.0`<!-- x-release-please-end-version -->
+**Version:** <!-- x-release-please-start-version -->1.1.0<!-- x-release-please-end-version -->
 
 Calendarg is a local-first printable monthly calendar generator.
 

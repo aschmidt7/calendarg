@@ -2,6 +2,13 @@
 
 All notable Calendarg changes are documented here.
 
+## [1.1.0](https://github.com/aschmidt7/calendarg/compare/v1.0.0...v1.1.0) (2026-12-18)
+
+
+### Features
+
+* multi-month batch generation with directory output ([#37](https://github.com/aschmidt7/calendarg/issues/37)) ([b6ac68c](https://github.com/aschmidt7/calendarg/commit/b6ac68c357f237f056eb5c172f7fbf8e4b8199a7))
+
 ## [1.0.0] - 2026-12-18
 
 
