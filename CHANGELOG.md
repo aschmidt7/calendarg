@@ -2,7 +2,7 @@
 
 All notable Calendarg changes are documented here.
 
-## 1.0.0 (2026-12-18)
+## [1.0.0] - 2026-12-18
 
 
 ### Features
