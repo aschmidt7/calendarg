@@ -12,7 +12,10 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     steps:
-      - uses: googleapis/release-please-action@v4
+      # Pinned to the commit behind the v4 tag (5c625bfb) so no silent retag
+      # changes the automation that writes tags and releases to this repo.
+      # Dependabot (github-actions ecosystem) proposes updates as PRs.
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
         with:
           release-type: node
           package-name: calendarg
