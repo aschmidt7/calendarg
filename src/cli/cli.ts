@@ -46,10 +46,12 @@ Options:
                     separated list (2,3,9), or an inclusive range (1-5).
                     Omit it to generate the complete year (all 12 months).
   --output PATH     Optional output target: an exact PDF path for a
-                    single-month run (default: calendar-<year>-<month>.pdf),
-                    or a directory for batch runs, where each file is
-                    automatically named <spanish-month>-<year>.pdf
-                    (e.g. enero-2027.pdf).
+                    single-month run (default: calendar-<year>-<month>.pdf;
+                    if the path exists as a directory, the file is auto-named
+                    inside it), or a directory for batch runs, where each file
+                    is automatically named <spanish-month>-<year>.pdf
+                    (e.g. enero-2027.pdf). Batch generation requires the
+                    target to be a directory.
   --data-root PATH  Optional local holiday coverage root.
   --max-holiday-age DAYS
                     Optional; while the requested year is current or future,
@@ -340,27 +342,20 @@ export const runCli = async (
     return failure(2, message(error));
   }
 
-  if (!parsed.force) {
-    for (const month of parsed.months) {
-      const target = await batchOutputPath(
-        parsed.outputPath,
-        parsed.year,
-        month,
-        parsed.months.length === 1,
-        dependencies.outputIsDirectory ?? defaultOutputIsDirectory,
-      );
-      const exists = await (dependencies.outputExists ?? defaultOutputExists)(target);
-      if (exists) {
-        return failure(1, message(outputExistsError(target)));
-      }
-    }
-  } else if (parsed.months.length > 1) {
-    // Batch mode requires a directory target (S4): an existing file path
-    // with --force still cannot be a multi-month destination.
-    const isDirectory = await (dependencies.outputIsDirectory ?? defaultOutputIsDirectory)(parsed.outputPath);
-    const exists = await (dependencies.outputExists ?? defaultOutputExists)(parsed.outputPath);
-    if (exists && !isDirectory) {
+  const isDirectory = dependencies.outputIsDirectory ?? defaultOutputIsDirectory;
+  if (parsed.months.length > 1) {
+    // Batch mode requires a directory target (S4), with or without --force:
+    // an existing non-directory --output would fail at write time after
+    // wasting every month's generation work.
+    if (await (dependencies.outputExists ?? defaultOutputExists)(parsed.outputPath) &&
+      !(await isDirectory(parsed.outputPath))) {
       return failure(2, "Batch generation requires --output to be a directory.");
+    }
+  } else if (!parsed.force) {
+    // Single-month exact-path protection stays before any work.
+    const target = await batchOutputPath(parsed.outputPath, parsed.year, parsed.months[0], true, isDirectory);
+    if (await (dependencies.outputExists ?? defaultOutputExists)(target)) {
+      return failure(1, message(outputExistsError(target)));
     }
   }
 
@@ -415,14 +410,29 @@ export const runCli = async (
           continue;
         }
 
-        await (dependencies.writeOutput ?? defaultWriteOutput)(outputPath, result.artifact.bytes, parsed.force);
         if (singleMonth) {
+          await (dependencies.writeOutput ?? defaultWriteOutput)(outputPath, result.artifact.bytes, parsed.force);
           return {
             exitCode: 0,
             stdout: `${report(outputPath, result)}\n`,
             stderr: "",
           };
         }
+
+        // Batch overwrite protection is per month (S5): an existing month
+        // file is reported as a failed entry, and the other months still
+        // generate.
+        if (!parsed.force && await (dependencies.outputExists ?? defaultOutputExists)(outputPath)) {
+          anyFailed = true;
+          reports.push({
+            month,
+            status: "failed",
+            error: outputExistsError(outputPath).message,
+            outputPath: null,
+          });
+          continue;
+        }
+        await (dependencies.writeOutput ?? defaultWriteOutput)(outputPath, result.artifact.bytes, parsed.force);
         reports.push({ month, ...JSON.parse(report(outputPath, result)) });
       } catch (error) {
         if (singleMonth) return failure(1, message(error));

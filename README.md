@@ -47,7 +47,8 @@ npm run generate -- --year 2027
 ```
 
 The command prints one JSON report per month (including `status: "failed"`
-entries with an `error` for months that could not be generated); the exit
+entries with an `error` for months that could not be generated, such as
+existing files without `--force`); the exit
 code is 1 when at least one month failed. Existing month files are not
 replaced without `--force`, in directory mode too.
 
@@ -59,9 +60,11 @@ Arguments:
   collapse and months are always generated in ascending order. Omit it to
   generate the complete year.
 - `--output PATH` — optional output target: an exact PDF path for a
-  single-month run (default: `calendar-<year>-<month>.pdf`), or a directory
+  single-month run (default: `calendar-<year>-<month>.pdf`; if the path
+  exists as a directory, the file is auto-named inside it), or a directory
   for batch runs where each file is automatically named
-  `<spanish-month>-<year>.pdf` (e.g. `enero-2027.pdf`).
+  `<spanish-month>-<year>.pdf` (e.g. `enero-2027.pdf`). Batch generation
+  requires the target to be a directory.
 - `--data-root PATH` — optional local holiday coverage root.
 - `--max-holiday-age DAYS` — optional; while the requested year is current or
   future, local holiday coverage older than this many days is refreshed
