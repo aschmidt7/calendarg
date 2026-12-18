@@ -344,7 +344,7 @@ test("batch creates a missing output directory with or without a trailing slash"
   const parent = await mkdtemp(join(tmpdir(), "calendarg-batch-create-"));
   try {
     for (const suffix of ["nuevo", "nuevo/"]) {
-      const target = join(parent, suffix);
+      const target = join(parent, `${suffix}-${suffix.endsWith("/") ? "slash" : "plain"}`);
       const result = await runCli(
         ["--year", "2027", "--month", "2-3", "--output", target, "--force"],
         {
