@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { access, constants, link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, constants, link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -42,8 +42,14 @@ Usage: npm run generate -- [options]
 
 Options:
   --year YYYY       Required Gregorian year (1-9999).
-  --month 1..12     Required month.
-  --output PATH     Optional PDF output path (default: calendar-<year>-<month>.pdf).
+  --month SPEC      Optional month selection: a single month, a comma-
+                    separated list (2,3,9), or an inclusive range (1-5).
+                    Omit it to generate the complete year (all 12 months).
+  --output PATH     Optional output target: an exact PDF path for a
+                    single-month run (default: calendar-<year>-<month>.pdf),
+                    or a directory for batch runs, where each file is
+                    automatically named <spanish-month>-<year>.pdf
+                    (e.g. enero-2027.pdf).
   --data-root PATH  Optional local holiday coverage root.
   --max-holiday-age DAYS
                     Optional; while the requested year is current or future,
@@ -71,7 +77,7 @@ interface NodeTextProcess extends PdfProcess {
 
 interface ParsedArguments {
   readonly year: number;
-  readonly month: number;
+  readonly months: readonly number[];
   readonly outputPath: string;
   readonly dataRoot: string;
   readonly force: boolean;
@@ -96,6 +102,7 @@ export interface CliDependencies {
     dependencies: GenerationServiceDependencies,
   ) => Promise<GenerationServiceResult>;
   readonly outputExists?: (path: string) => Promise<boolean>;
+  readonly outputIsDirectory?: (path: string) => Promise<boolean>;
   readonly writeOutput?: (path: string, bytes: Uint8Array, force: boolean) => Promise<void>;
 }
 
@@ -161,6 +168,14 @@ const defaultOutputExists = async (path: string): Promise<boolean> => {
   }
 };
 
+const defaultOutputIsDirectory = async (path: string): Promise<boolean> => {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return path === "." || path.endsWith("/") || path.endsWith("\\");
+  }
+};
+
 const sha256 = (bytes: Uint8Array): string =>
   createHash("sha256").update(bytes).digest("hex");
 
@@ -178,6 +193,37 @@ const parsePositiveInteger = (flag: string, value: string | undefined): number =
     throw new Error(`${flag} must be an integer.`);
   }
   return Number(value);
+};
+
+const MONTH_NAMES = [
+  "enero", "febrero", "marzo", "abril", "mayo", "junio",
+  "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+];
+
+/** Resolves a --month value ("3", "2,3,9", "1-5", "1-3,7") to ascending unique months. */
+const parseMonthSelection = (value: string): number[] => {
+  if (!/^[\d,\-]+$/.test(value)) {
+    throw new Error("--month must be a month, a comma-separated list, or an inclusive range.");
+  }
+  const months = new Set<number>();
+  for (const token of value.split(",")) {
+    const range = /^(\d+)-(\d+)$/.exec(token);
+    if (range) {
+      const from = Number(range[1]);
+      const to = Number(range[2]);
+      if (from < 1 || from > 12 || to < 1 || to > 12 || from > to) {
+        throw new Error(`--month range must be within 1..12 with the lower bound first: ${token}.`);
+      }
+      for (let month = from; month <= to; month += 1) months.add(month);
+      continue;
+    }
+    const month = Number(token);
+    if (!Number.isInteger(month) || month < 1 || month > 12) {
+      throw new Error(`--month must be within 1..12: ${token}.`);
+    }
+    months.add(month);
+  }
+  return [...months].sort((left, right) => left - right);
 };
 
 const parseArguments = (argv: readonly string[]): ParsedArguments => {
@@ -201,16 +247,26 @@ const parseArguments = (argv: readonly string[]): ParsedArguments => {
   const year = parsePositiveInteger("--year", values.get("--year"));
   if (year < 1 || year > 9999) throw new Error("--year must be a Gregorian year.");
 
-  const month = parsePositiveInteger("--month", values.get("--month"));
-  if (month < 1 || month > 12) throw new Error("--month must be between 1 and 12.");
+  const monthValue = values.get("--month");
+  // Omitted --month selects the complete year (S3).
+  const months = monthValue === undefined
+    ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    : parseMonthSelection(monthValue);
 
-  if ((year === 9999 && month === 12) || (year === 1 && month === 1)) {
+  if ((year === 9999 && months.includes(12)) || (year === 1 && months.includes(1))) {
     throw new Error(
       "--year/--month must not generate an adjacent date outside year 1 through 9999.",
     );
   }
 
-  const outputPath = values.get("--output") ?? `calendar-${year}-${String(month).padStart(2, "0")}.pdf`;
+  let outputPath = values.get("--output") ?? "";
+  if (outputPath === "") {
+    if (months.length === 1) {
+      outputPath = `calendar-${year}-${String(months[0]).padStart(2, "0")}.pdf`;
+    } else {
+      outputPath = ".";
+    }
+  }
   const dataRoot = values.get("--data-root") ?? DEFAULT_DATA_ROOT;
   if (outputPath === "" || dataRoot === "") throw new Error("Output and data-root paths must not be empty.");
 
@@ -224,7 +280,7 @@ const parseArguments = (argv: readonly string[]): ParsedArguments => {
     if (maxHolidayAgeDays < 1) throw new Error("--max-holiday-age must be a positive integer.");
   }
 
-  return { year, month, outputPath, dataRoot, force, maxHolidayAgeDays };
+  return { year, months, outputPath, dataRoot, force, maxHolidayAgeDays };
 };
 
 const report = (
@@ -241,6 +297,23 @@ const report = (
     byteLength: result.artifact.bytes.byteLength,
   },
 });
+
+/**
+ * Resolves the target for one month: an exact file path in single-month
+ * runs (compatibility), otherwise the directory with an auto Spanish name
+ * like `enero-2027.pdf` (S4). A single-month output path that exists as
+ * a directory on disk also takes the auto-name branch.
+ */
+const batchOutputPath = async (
+  outputPath: string,
+  year: number,
+  month: number,
+  singleMonth: boolean,
+  isDirectory: (path: string) => Promise<boolean>,
+): Promise<string> => {
+  if (singleMonth && !(await isDirectory(outputPath))) return outputPath;
+  return join(outputPath, `${MONTH_NAMES[month - 1]}-${year}.pdf`);
+};
 
 /** Runs the local-first calendar command without writing to process streams. */
 export const runCli = async (
@@ -263,9 +336,26 @@ export const runCli = async (
   }
 
   if (!parsed.force) {
+    for (const month of parsed.months) {
+      const target = await batchOutputPath(
+        parsed.outputPath,
+        parsed.year,
+        month,
+        parsed.months.length === 1,
+        dependencies.outputIsDirectory ?? defaultOutputIsDirectory,
+      );
+      const exists = await (dependencies.outputExists ?? defaultOutputExists)(target);
+      if (exists) {
+        return failure(1, message(outputExistsError(target)));
+      }
+    }
+  } else if (parsed.months.length > 1) {
+    // Batch mode requires a directory target (S4): an existing file path
+    // with --force still cannot be a multi-month destination.
+    const isDirectory = await (dependencies.outputIsDirectory ?? defaultOutputIsDirectory)(parsed.outputPath);
     const exists = await (dependencies.outputExists ?? defaultOutputExists)(parsed.outputPath);
-    if (exists) {
-      return failure(1, message(outputExistsError(parsed.outputPath)));
+    if (exists && !isDirectory) {
+      return failure(2, "Batch generation requires --output to be a directory.");
     }
   }
 
@@ -281,30 +371,52 @@ export const runCli = async (
       dependencies.clock ?? systemClock(),
       { maxHolidayAgeDays: parsed.maxHolidayAgeDays },
     );
-    const result = await (dependencies.generate ?? generateMonthlyCalendarPdf)(
-      {
-        year: parsed.year,
-        month: parsed.month,
-        template: "vertical-monthly-v1",
-        holidayScope: ARGENTINE_NATIONAL_HOLIDAY_SCOPE,
-      },
-      {
-        holidayResolver,
-        pdfRenderer: new RsvgPdfRenderer({
-          fileSystem: dependencies.createPdfFileSystem?.() ?? new NodePdfFileSystem(),
-          process,
-          inspector: dependencies.createPdfInspectionSeam?.(process) ??
-            new NodePdfInspectionSeam(process as NodePdfProcess),
-        }),
-      },
-    );
+    const reports: Array<Record<string, unknown>> = [];
+    let anyFailed = false;
+    for (const month of parsed.months) {
+      const outputPath = await batchOutputPath(
+        parsed.outputPath,
+        parsed.year,
+        month,
+        parsed.months.length === 1,
+        dependencies.outputIsDirectory ?? defaultOutputIsDirectory,
+      );
+      try {
+        const result = await (dependencies.generate ?? generateMonthlyCalendarPdf)(
+          {
+            year: parsed.year,
+            month,
+            template: "vertical-monthly-v1",
+            holidayScope: ARGENTINE_NATIONAL_HOLIDAY_SCOPE,
+          },
+          {
+            holidayResolver,
+            pdfRenderer: new RsvgPdfRenderer({
+              fileSystem: dependencies.createPdfFileSystem?.() ?? new NodePdfFileSystem(),
+              process,
+              inspector: dependencies.createPdfInspectionSeam?.(process) ??
+                new NodePdfInspectionSeam(process as NodePdfProcess),
+            }),
+          },
+        );
 
-    if (!result.ok) return failure(1, "Calendar generation rejected the request.");
+        if (!result.ok) {
+          anyFailed = true;
+          reports.push({ month, status: "failed", error: "Calendar generation rejected the request.", outputPath: null });
+          continue;
+        }
 
-    await (dependencies.writeOutput ?? defaultWriteOutput)(parsed.outputPath, result.artifact.bytes, parsed.force);
+        await (dependencies.writeOutput ?? defaultWriteOutput)(outputPath, result.artifact.bytes, parsed.force);
+        reports.push({ month, ...JSON.parse(report(outputPath, result)) });
+      } catch (error) {
+        anyFailed = true;
+        reports.push({ month, status: "failed", error: message(error), outputPath: null });
+      }
+    }
+
     return {
-      exitCode: 0,
-      stdout: `${report(parsed.outputPath, result)}\n`,
+      exitCode: anyFailed ? 1 : 0,
+      stdout: `${JSON.stringify(reports)}\n`,
       stderr: "",
     };
   } catch (error) {
