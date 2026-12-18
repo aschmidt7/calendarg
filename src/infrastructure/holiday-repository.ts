@@ -146,7 +146,7 @@ export class JsonHolidayRepository {
     );
 
     await this.fileSystem.mkdir(this.#coverageDirectory, { recursive: true });
-    await this.fileSystem.writeFile(temporary, stableJson(validatedCoverage), "utf8");
+    await this.fileSystem.writeFile(temporary, stableJson(validatedCoverage) + "\n", "utf8");
     await this.fileSystem.rename(temporary, target);
   }
 

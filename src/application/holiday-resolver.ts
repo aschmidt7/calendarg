@@ -19,7 +19,8 @@ export type { HolidayResolution };
 
 const ARGENTINA_DATOS_URL = "https://api.argentinadatos.com/v1/feriados";
 
-const DEFAULT_MAX_HOLIDAY_AGE_DAYS = 30;
+/** Default maximum age of current/future-year local coverage before a refresh is attempted. */
+export const DEFAULT_MAX_HOLIDAY_AGE_DAYS = 30;
 const DAY_MS = 86_400_000;
 
 export interface HolidayResolverOptions {
@@ -71,7 +72,11 @@ const daysBefore = (date: DateOnly, days: number): DateOnly => {
       Number(date.slice(8, 10)),
     ) - days * DAY_MS,
   );
-  return dateOnly(shifted) ?? date;
+  const shiftedDateOnly = dateOnly(shifted);
+  if (!shiftedDateOnly) {
+    throw new RangeError(`Cannot shift date-only value ${date} back by ${days} days.`);
+  }
+  return shiftedDateOnly;
 };
 
 const coverageValidationDate = (year: number, today: DateOnly): DateOnly => {

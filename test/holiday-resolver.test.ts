@@ -391,6 +391,42 @@ test("honors a custom maximum holiday age", async () => {
   assert.equal(store.commits.length, 1);
 });
 
+test("treats coverage retrieved exactly at the cutoff date as fresh", async () => {
+  const store = new MemoryStore();
+  // today 2025-02-03 minus 30 days = cutoff 2025-01-04
+  store.values.set(2025, {
+    ...validCoverage(),
+    provenance: { ...validCoverage().provenance, retrievedOn: "2025-01-04" },
+  });
+  let calls = 0;
+  const resolver = new HolidayResolver(
+    store,
+    new ArgentinaDatosHolidayGateway({ send: async () => { calls += 1; return response; } }),
+    clock,
+  );
+
+  const result = await resolver.resolve(2025, ARGENTINE_NATIONAL_HOLIDAY_SCOPE);
+
+  assert.equal(result.verification, "verified");
+  assert.equal(calls, 0);
+  assert.deepEqual(result.diagnostics, []);
+});
+
+test("returns unverified diagnostics when the future-year gateway fetch throws", async () => {
+  const store = new MemoryStore();
+  const resolver = new HolidayResolver(
+    store,
+    new ArgentinaDatosHolidayGateway({ send: async () => { throw new Error("timeout"); } }),
+    clock,
+  );
+
+  const result = await resolver.resolve(2026, ARGENTINE_NATIONAL_HOLIDAY_SCOPE);
+
+  assert.equal(result.verification, "unverified");
+  assert.ok(diagnosticCodes(result.diagnostics).includes("HOLIDAY_TRANSPORT_FAILED"));
+  assert.equal(store.commits.length, 0);
+});
+
 test("rejects a non-positive maximum holiday age", () => {
   assert.throws(
     () => new HolidayResolver(

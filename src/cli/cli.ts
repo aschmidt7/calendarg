@@ -16,6 +16,7 @@ import {
 import { JsonHolidayRepository } from "../infrastructure/holiday-repository.ts";
 import {
   ArgentinaDatosHolidayGateway,
+  DEFAULT_MAX_HOLIDAY_AGE_DAYS,
   HolidayResolver,
   type HolidayCoverageStore,
   type HolidayGateway,
@@ -213,10 +214,13 @@ const parseArguments = (argv: readonly string[]): ParsedArguments => {
   const dataRoot = values.get("--data-root") ?? DEFAULT_DATA_ROOT;
   if (outputPath === "" || dataRoot === "") throw new Error("Output and data-root paths must not be empty.");
 
-  let maxHolidayAgeDays = 30;
+  let maxHolidayAgeDays = DEFAULT_MAX_HOLIDAY_AGE_DAYS;
   const maxHolidayAgeValue = values.get("--max-holiday-age");
   if (maxHolidayAgeValue !== undefined) {
     maxHolidayAgeDays = parsePositiveInteger("--max-holiday-age", maxHolidayAgeValue);
+    // parsePositiveInteger accepts 0 (digit regex); this check owns the
+    // user-facing positivity rule. The resolver re-validates for library
+    // callers, which is a separate contract, not duplicate CLI logic.
     if (maxHolidayAgeDays < 1) throw new Error("--max-holiday-age must be a positive integer.");
   }
 
