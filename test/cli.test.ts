@@ -340,6 +340,32 @@ test("single-month --output that is an existing directory documents the auto-nam
   }
 });
 
+test("batch creates a missing output directory with or without a trailing slash", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "calendarg-batch-create-"));
+  try {
+    for (const suffix of ["nuevo", "nuevo/"]) {
+      const target = join(parent, suffix);
+      const result = await runCli(
+        ["--year", "2027", "--month", "2-3", "--output", target, "--force"],
+        {
+          clock: fixedClock,
+          createRepository: () => ({ load: async () => undefined, commit: async () => {} }),
+          createHolidayGateway: () => ({ fetch: async () => { throw new Error("offline"); } }),
+          generate: completedGeneration,
+        },
+      );
+
+      assert.equal(result.exitCode, 0, `suffix: ${JSON.stringify(suffix)}`);
+      const report = JSON.parse(result.stdout);
+      assert.deepEqual(report.map((entry: { month: number }) => entry.month), [2, 3]);
+      assert.ok(report.every((entry: { status?: string }) => entry.status === undefined));
+      assert.deepEqual((await readdir(target)).sort(), ["febrero-2027.pdf", "marzo-2027.pdf"]);
+    }
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
 test("batch run names files after Spanish months in the output directory", async () => {
   const directory = await mkdtemp(join(tmpdir(), "calendarg-batch-"));
   try {
