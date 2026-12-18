@@ -4,6 +4,12 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # TypeScript majors (5.x -> 7.x) are deliberate migrations, not chores:
+    # TS 7 changes type resolution and the compiler implementation.
+    ignore:
+      - dependency-name: typescript
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: github-actions
     directory: /
