@@ -86,10 +86,59 @@ test("--help takes precedence over --version when both are given", async () => {
   assert.match(result.stdout, /usage/i);
 });
 
-test("requires explicit valid year and month arguments", async () => {
+test("parses month lists, ranges, and mixed tokens into ascending unique months", async () => {
+  const cases: Array<{ argv: string[]; months: number[] }> = [
+    { argv: ["--year", "2024", "--month", "3"], months: [3] },
+    { argv: ["--year", "2024", "--month", "2,3,9"], months: [2, 3, 9] },
+    { argv: ["--year", "2024", "--month", "1-5"], months: [1, 2, 3, 4, 5] },
+    { argv: ["--year", "2024", "--month", "1-3,7"], months: [1, 2, 3, 7] },
+    { argv: ["--year", "2024", "--month", "9,3,2,3"], months: [2, 3, 9] },
+  ];
+  for (const { argv, months } of cases) {
+    const seen: number[][] = [];
+    const result = await runCli(argv, {
+      generate: async (input, dependencies) => {
+        const request = input as { month: number };
+        seen.push([request.month]);
+        return completedGeneration(input, dependencies);
+      },
+      // One output path per month: stub the writer to record nothing.
+      writeOutput: async () => {},
+      outputExists: async () => false,
+    });
+    assert.equal(result.exitCode, 0, `argv: ${argv.join(" ")}`);
+    assert.deepEqual(seen.flat().sort((a, b) => a - b), months, `argv: ${argv.join(" ")}`);
+  }
+});
+
+test("omitting --month generates the complete year", async () => {
+  const seen: number[] = [];
+  const result = await runCli(["--year", "2024"], {
+    generate: async (input, dependencies) => {
+      const request = input as { month: number };
+      seen.push(request.month);
+      return completedGeneration(input, dependencies);
+    },
+    writeOutput: async () => {},
+    outputExists: async () => false,
+  });
+
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(seen, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+});
+
+test("rejects invalid month tokens with exit 2", async () => {
+  for (const token of ["0", "13", "abc", "5-2", "1-,2", ",", "1..3"]) {
+    const result = await runCli(["--year", "2024", "--month", token]);
+
+    assert.equal(result.exitCode, 2, `token: ${token}`);
+    assert.match(result.stderr, /--month/i, `token: ${token}`);
+  }
+});
+
+test("requires explicit valid year and rejects invalid month arguments", async () => {
   for (const argv of [
     ["--month", "6"],
-    ["--year", "2024"],
     ["--year", "2024", "--month", "13"],
     ["--year", "2024.5", "--month", "6"],
     ["--year", "9999", "--month", "12"],
@@ -204,6 +253,207 @@ const writeCoverage = async (root: string, retrievedOn: string): Promise<string>
   return path;
 };
 
+test("rejects an explicit empty --output value like the baseline", async () => {
+  const result = await runCli(["--year", "2024", "--month", "6", "--output", ""]);
+
+  assert.equal(result.exitCode, 2);
+  assert.match(result.stderr, /must not be empty/i);
+});
+
+test("batch without --force skips existing month files and reports them", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "calendarg-batch-skip-"));
+  try {
+    await writeFile(join(directory, "mayo-2027.pdf"), new Uint8Array([9]));
+
+    const result = await runCli(
+      ["--year", "2027", "--month", "1-5", "--output", directory],
+      {
+        clock: fixedClock,
+        createRepository: () => ({ load: async () => undefined, commit: async () => {} }),
+        createHolidayGateway: () => ({ fetch: async () => { throw new Error("offline"); } }),
+        generate: completedGeneration,
+      },
+    );
+
+    // A skipped month counts as failed (S6): it did not generate.
+    assert.equal(result.exitCode, 1);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.length, 5);
+    const skipped = report.find((entry: { month: number }) => entry.month === 5);
+    assert.equal(skipped.status, "failed");
+    assert.match(skipped.error, /--force/);
+    assert.equal(skipped.outputPath, null);
+    const generated = report.filter((entry: { month: number }) => entry.month !== 5);
+    assert.equal(generated.length, 4);
+    assert.ok(generated.every((entry: { status?: string }) => entry.status === undefined));
+    assert.deepEqual((await readdir(directory)).sort(), [
+      "abril-2027.pdf", "enero-2027.pdf", "febrero-2027.pdf", "marzo-2027.pdf", "mayo-2027.pdf",
+    ]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("batch requires a directory --output with or without --force", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "calendarg-batch-nondir-"));
+  try {
+    const filePath = join(directory, "out.pdf");
+    await writeFile(filePath, new Uint8Array([9]));
+
+    for (const extraArgs of [[], ["--force"]]) {
+      const result = await runCli(
+        ["--year", "2027", "--month", "1-3", "--output", filePath, ...extraArgs],
+        {
+          clock: fixedClock,
+          createRepository: () => ({ load: async () => undefined, commit: async () => {} }),
+          createHolidayGateway: () => ({ fetch: async () => { throw new Error("offline"); } }),
+          generate: completedGeneration,
+        },
+      );
+
+      assert.equal(result.exitCode, 2, `args: ${extraArgs.join(" ")}`);
+      assert.match(result.stderr, /directory/i, `args: ${extraArgs.join(" ")}`);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("single-month --output that is an existing directory documents the auto-name fallback", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "calendarg-single-dir-"));
+  try {
+    const result = await runCli(
+      ["--year", "2027", "--month", "6", "--output", directory],
+      {
+        clock: fixedClock,
+        createRepository: () => ({ load: async () => undefined, commit: async () => {} }),
+        createHolidayGateway: () => ({ fetch: async () => { throw new Error("offline"); } }),
+        generate: completedGeneration,
+      },
+    );
+
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(JSON.parse(result.stdout).outputPath, join(directory, "junio-2027.pdf"));
+    assert.deepEqual(await readdir(directory), ["junio-2027.pdf"]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("batch creates a missing output directory with or without a trailing slash", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "calendarg-batch-create-"));
+  try {
+    for (const suffix of ["nuevo", "nuevo/"]) {
+      const target = join(parent, suffix.replace("/", "")) + (suffix.endsWith("/") ? "/" : "");
+      const result = await runCli(
+        ["--year", "2027", "--month", "2-3", "--output", target, "--force"],
+        {
+          clock: fixedClock,
+          createRepository: () => ({ load: async () => undefined, commit: async () => {} }),
+          createHolidayGateway: () => ({ fetch: async () => { throw new Error("offline"); } }),
+          generate: completedGeneration,
+        },
+      );
+
+      assert.equal(result.exitCode, 0, `suffix: ${JSON.stringify(suffix)}`);
+      const report = JSON.parse(result.stdout);
+      assert.deepEqual(report.map((entry: { month: number }) => entry.month), [2, 3]);
+      assert.ok(report.every((entry: { status?: string }) => entry.status === undefined));
+      assert.deepEqual((await readdir(target)).sort(), ["febrero-2027.pdf", "marzo-2027.pdf"]);
+    }
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
+test("batch run names files after Spanish months in the output directory", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "calendarg-batch-"));
+  try {
+    const result = await runCli(
+      ["--year", "2027", "--month", "1-3", "--output", directory],
+      {
+        clock: fixedClock,
+        createRepository: () => ({ load: async () => undefined, commit: async () => {} }),
+        createHolidayGateway: () => ({ fetch: async () => { throw new Error("offline"); } }),
+        generate: completedGeneration,
+        outputExists: async () => false,
+      },
+    );
+
+    assert.equal(result.exitCode, 0);
+    const entries = (await readdir(directory)).sort();
+    assert.deepEqual(entries, ["enero-2027.pdf", "febrero-2027.pdf", "marzo-2027.pdf"]);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(report.map((entry: { month: number }) => entry.month), [1, 2, 3]);
+    assert.match(report[0].outputPath, /enero-2027\.pdf$/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("batch run refuses existing month files without --force and replaces them with it", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "calendarg-batch-overwrite-"));
+  try {
+    await writeFile(join(directory, "enero-2027.pdf"), new Uint8Array([9]));
+
+    const refused = await runCli(
+      ["--year", "2027", "--month", "1", "--output", directory],
+      {
+        clock: fixedClock,
+        createRepository: () => ({ load: async () => undefined, commit: async () => {} }),
+        createHolidayGateway: () => ({ fetch: async () => { throw new Error("offline"); } }),
+        generate: completedGeneration,
+      },
+    );
+    assert.equal(refused.exitCode, 1);
+    assert.match(refused.stderr, /--force/);
+
+    const forced = await runCli(
+      ["--year", "2027", "--month", "1", "--output", directory, "--force"],
+      {
+        clock: fixedClock,
+        createRepository: () => ({ load: async () => undefined, commit: async () => {} }),
+        createHolidayGateway: () => ({ fetch: async () => { throw new Error("offline"); } }),
+        generate: completedGeneration,
+      },
+    );
+    assert.equal(forced.exitCode, 0);
+    assert.deepEqual([...await readFile(join(directory, "enero-2027.pdf"))], [1, 2, 3, 4]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("batch run continues after a failing month and reports each one", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "calendarg-batch-fail-"));
+  try {
+    const result = await runCli(
+      ["--year", "2027", "--month", "1,2,3", "--output", directory],
+      {
+        clock: fixedClock,
+        createRepository: () => ({ load: async () => undefined, commit: async () => {} }),
+        createHolidayGateway: () => ({ fetch: async () => { throw new Error("offline"); } }),
+        generate: async (input, dependencies) => {
+          if ((input as { month: number }).month === 2) throw new Error("render broke");
+          return completedGeneration(input, dependencies);
+        },
+        outputExists: async () => false,
+      },
+    );
+
+    assert.equal(result.exitCode, 1);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.length, 3);
+    assert.equal(report[0].status, undefined);
+    assert.equal(report[1].status, "failed");
+    assert.equal(report[1].error, "render broke");
+    assert.equal(report[2].status, undefined);
+    assert.deepEqual((await readdir(directory)).sort(), ["enero-2027.pdf", "marzo-2027.pdf"]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 const refreshDependencies = (): CliDependencies => ({
   clock: fixedClock,
   createHolidayGateway: () => ({
@@ -261,15 +511,17 @@ test("--max-holiday-age refreshes coverage younger than the default", async () =
   }
 });
 
-test("returns a nonzero result when rendering fails", async () => {
+test("reports a failing month and keeps the run nonzero when rendering fails", async () => {
   const result = await runCli(["--year", "2024", "--month", "6"], {
     generate: async () => {
       throw new Error("renderer unavailable");
     },
+    outputExists: async () => false,
   });
 
   assert.equal(result.exitCode, 1);
   assert.match(result.stderr, /renderer unavailable/i);
+  assert.equal(result.stdout, "");
 });
 
 test("refuses to overwrite an existing output path without --force", async () => {
