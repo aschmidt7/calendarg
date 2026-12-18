@@ -2,6 +2,15 @@
 
 All notable Calendarg changes are documented here.
 
+## 1.0.0 (2026-12-18)
+
+
+### Features
+
+* future-year holiday fallback and TTL-based coverage refresh ([#22](https://github.com/aschmidt7/calendarg/issues/22)) ([8978484](https://github.com/aschmidt7/calendarg/commit/89784843070d04dd7fcc916d2c495d453c7cff3a))
+* **product:** add local monthly calendar generator ([5818d63](https://github.com/aschmidt7/calendarg/commit/5818d63efe8a6ef37cec15b705bec6b51d72a71a))
+* release Calendarg v0.1.0 product baseline ([9107b4e](https://github.com/aschmidt7/calendarg/commit/9107b4e2eedeb926f63781b9b6a206804f68df60))
+
 ## [Unreleased]
 
 ### Added
